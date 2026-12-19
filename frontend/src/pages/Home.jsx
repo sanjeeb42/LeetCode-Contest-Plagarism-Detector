@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -12,15 +12,20 @@ import {
     Plus, 
     Trash2,
     Code2,
-    Github
+    Github,
+    Zap,
+    Loader2
 } from 'lucide-react';
 import clsx from 'clsx';
 
 function Home() {
+    const navigate = useNavigate();
     const [contests, setContests] = useState([]);
     const [newSlug, setNewSlug] = useState('');
     const [isAdding, setIsAdding] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [weeklyScanLoading, setWeeklyScanLoading] = useState(false);
+    const [weeklyScanStatus, setWeeklyScanStatus] = useState(null);
 
     // Initial load from Backend
     useEffect(() => {
@@ -64,6 +69,27 @@ function Home() {
         saveContests(updated);
         setNewSlug('');
         setIsAdding(false);
+    };
+
+    const handleWeeklyScan = async () => {
+        setWeeklyScanLoading(true);
+        setWeeklyScanStatus(null);
+        const apiBase = import.meta.env.VITE_API_URL !== undefined ? import.meta.env.VITE_API_URL : '';
+        try {
+            const resp = await axios.post(`${apiBase}/api/weekly_scan`);
+            const slug = resp.data?.contest_slug;
+            const contestsResp = await axios.get(`${apiBase}/api/contests`);
+            setContests(contestsResp.data);
+            setWeeklyScanStatus({ type: 'success', text: resp.data?.message || `Weekly scan started for ${slug}` });
+            if (slug) {
+                navigate(`/contest/${slug}`);
+            }
+        } catch (error) {
+            const msg = error.response?.data?.error || error.message;
+            setWeeklyScanStatus({ type: 'error', text: msg });
+        } finally {
+            setWeeklyScanLoading(false);
+        }
     };
 
     const removeContest = (e, slugToDelete) => {
@@ -145,9 +171,21 @@ function Home() {
                                 Spot copied code, AI-generated solutions, and fake typing replays instantly. Keep your contests fair with just one click.
                             </p>
                             <div className="flex flex-wrap gap-4">
+                                <button
+                                    onClick={handleWeeklyScan}
+                                    disabled={weeklyScanLoading}
+                                    className="btn-primary py-3 px-8 text-sm group disabled:opacity-60"
+                                >
+                                    {weeklyScanLoading ? (
+                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                    ) : (
+                                        <Zap className="w-4 h-4 mr-2" />
+                                    )}
+                                    {weeklyScanLoading ? 'Starting Weekly Scan...' : 'Run Weekly Scan'}
+                                </button>
                                 <button 
                                     onClick={() => document.getElementById('investigations').scrollIntoView({ behavior: 'smooth' })}
-                                    className="btn-primary py-3 px-8 text-sm group"
+                                    className="btn-secondary py-3 px-8 text-sm group"
                                 >
                                     View Active Scans
                                     <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
@@ -159,6 +197,14 @@ function Home() {
                                     Process Report
                                 </Link>
                             </div>
+                            {weeklyScanStatus && (
+                                <p className={clsx(
+                                    "mt-4 text-sm font-medium",
+                                    weeklyScanStatus.type === 'error' ? 'text-rose-400' : 'text-emerald-400'
+                                )}>
+                                    {weeklyScanStatus.text}
+                                </p>
+                            )}
                         </motion.div>
 
                         <motion.div 

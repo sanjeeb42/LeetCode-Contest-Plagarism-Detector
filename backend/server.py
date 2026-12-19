@@ -1,4 +1,6 @@
 from flask import Flask, jsonify, request, send_file
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 import rating_fetcher
 import io
 from flask_cors import CORS
@@ -664,6 +666,40 @@ def trigger_top500_scan():
     thread = threading.Thread(target=run_top500_scan_task, kwargs={"slug": slug, "limit": limit, "start_rank": start_rank, "questions_to_scan": questions_to_scan})
     thread.start()
     return jsonify({"message": f"Top 500 AI scan started for {slug}"}), 202
+
+
+@app.route('/api/weekly_scan', methods=['POST'])
+def trigger_weekly_scan():
+    """Calculate the current IST weekly contest, register it, and start the 10k Q2-Q4 scan."""
+    current_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    contest_number = 532 + ((current_ist - date(2026, 12, 20)).days // 7)
+    slug = f"weekly-contest-{contest_number}"
+    name = f"Weekly Contest {contest_number}"
+
+    contests = load_contests()
+    if not any(c.get("slug") == slug for c in contests):
+        contests.append({"name": name, "slug": slug})
+        save_contests(contests)
+
+    init_task_status(slug)
+    if task_status[slug]["top500_scan"]["status"] == "running":
+        return jsonify({"error": f"Weekly scan already in progress for {slug}", "contest_slug": slug}), 409
+
+    limit = 10000
+    start_rank = 1
+    questions_to_scan = ["Q2", "Q3", "Q4"]
+    task_status[slug]["top500_scan"] = {"status": "running", "message": "Starting weekly scan...", "progress": 0}
+    thread = threading.Thread(
+        target=run_top500_scan_task,
+        kwargs={"slug": slug, "limit": limit, "start_rank": start_rank, "questions_to_scan": questions_to_scan},
+    )
+    thread.start()
+    return jsonify({
+        "message": f"Weekly scan started for {slug}",
+        "contest_slug": slug,
+        "limit": limit,
+        "questions": questions_to_scan,
+    }), 202
 
 @app.route('/api/top500_results', methods=['GET'])
 def get_top500_results():
