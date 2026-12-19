@@ -59,7 +59,13 @@ def fetch_contest_data(session, contest_slug, page_limit=10, progress_callback=N
             resp = None
             for attempt, imp in enumerate(["safari15_5", "safari15_5", "chrome120"]):
                 try:
-                    r = requests.get(url, headers={"Accept-Encoding": "gzip, deflate"}, impersonate=imp, timeout=15)
+                    r = requests.get(
+                        url,
+                        headers={"Accept-Encoding": "gzip, deflate"},
+                        cookies=session.cookies,
+                        impersonate=imp,
+                        timeout=15,
+                    )
                     if r.status_code == 200:
                         resp = r
                         break
