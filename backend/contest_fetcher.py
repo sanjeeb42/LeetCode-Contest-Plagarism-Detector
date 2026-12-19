@@ -56,9 +56,19 @@ def fetch_contest_data(session, contest_slug, page_limit=10, progress_callback=N
     try:
         for page in range(1, page_limit + 1):
             url = f"https://leetcode.com/contest/api/ranking/{contest_slug}/?pagination={page}&region=global"
-            resp = session.get(url, timeout=30)
-            
-            if resp.status_code == 200:
+            resp = None
+            for attempt, imp in enumerate(["safari15_5", "safari15_5", "chrome120"]):
+                try:
+                    r = requests.get(url, headers={"Accept-Encoding": "gzip, deflate"}, impersonate=imp, timeout=15)
+                    if r.status_code == 200:
+                        resp = r
+                        break
+                    resp = r
+                except Exception as e:
+                    print(f"!! Attempt {attempt + 1} error on page {page}: {e}")
+                time.sleep(0.5)
+
+            if resp is not None and resp.status_code == 200:
                 data = resp.json()
                 
                 # On first page, grab questions
@@ -74,7 +84,8 @@ def fetch_contest_data(session, contest_slug, page_limit=10, progress_callback=N
                     # percent = (page / page_limit) * 40
                     pass
             else:
-                print(f"!! Failed page {page} with status: {resp.status_code}")
+                status = resp.status_code if resp is not None else "no response"
+                print(f"!! Failed page {page} with status: {status}")
                 # If a page fails, we might want to stop or continue. 
                 # For now, let's stop to avoid partial/corrupt states
                 break
@@ -133,7 +144,7 @@ def fetch_worker(submission_ids, cache, lc_session_cookie=None):
     # Each thread gets its own session
     with requests.Session(impersonate="safari15_5") as session:
         session.headers.update({
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept-Encoding": "gzip, deflate",
             "Referer": "https://leetcode.com/"
         })
         if lc_session_cookie:
@@ -318,7 +329,8 @@ def run_data_collection(contest_slug, progress_callback=None, page_limit=10):
     # Session setup
     with requests.Session(impersonate="safari15_5") as session:
         session.headers.update({
-             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept-Encoding": "gzip, deflate",
+            "Referer": "https://leetcode.com/",
         })
 
         lc_session = os.environ.get("LEETCODE_SESSION")
@@ -327,18 +339,6 @@ def run_data_collection(contest_slug, progress_callback=None, page_limit=10):
             session.cookies.set("LEETCODE_SESSION", lc_session)
         else:
              print("[*] No LEETCODE_SESSION provided. Attempting anonymous fetch...")
-        
-        print("[*] Visiting homepage to initialize session...")
-        try:
-            session.get("https://leetcode.com/", timeout=10)
-            csrf_token = session.cookies.get("csrftoken")
-            if csrf_token:
-                session.headers.update({"x-csrftoken": csrf_token})
-                print(f"[*] CSRF Token extracted and set.")
-        except Exception as e:
-            print(f"[!] Warning: Failed to visit homepage: {e}")
-
-        session.headers.update({"Referer": "https://leetcode.com/"})
 
         data = fetch_contest_data(session, contest_slug, page_limit, progress_callback)
         if data:
