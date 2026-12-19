@@ -166,7 +166,11 @@ def trigger_fetch():
     # Synchronous update to avoid race condition
     task_status[slug]["fetch"] = {"status": "running", "message": "Starting fetch...", "progress": 0}
 
-    limit = int(data.get("limit", 10))
+    if "users" in data and data["users"] is not None:
+        import math
+        limit = max(1, math.ceil(int(data["users"]) / 25))
+    else:
+        limit = int(data.get("limit", 10))
     thread = threading.Thread(target=run_fetch_task, args=(slug, limit))
     thread.start()
     return jsonify({"message": f"Fetch started for {slug}"}), 202

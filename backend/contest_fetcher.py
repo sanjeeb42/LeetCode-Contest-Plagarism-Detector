@@ -182,6 +182,9 @@ def generate_report(data, session, contest_slug, progress_callback=None):
     q_ids = [str(q['question_id']) for q in sorted_questions]
     num_questions = len(q_ids)
     print(f"[*] Found {num_questions} questions for this contest.")
+    if num_questions == 0 or not total_rank or not submissions_list:
+        print("[!] No questions or submissions returned by LeetCode; skipping report write.")
+        return False
     
     # 1. Collect all Submission IDs needed
     # Map: username -> { rank, submissions: { q_id: sub_id } }
@@ -258,6 +261,10 @@ def generate_report(data, session, contest_slug, progress_callback=None):
     # Incorporate Cache
     fetched_code_map.update(cache)
 
+    if not users_data:
+        print("[!] Zero non-CN user submissions collected; skipping report write.")
+        return False
+
     # 3. Write CSV
     print("[*] Writing final report...")
     with open(report_file, "w", newline="", encoding="utf-8") as f:
@@ -294,9 +301,15 @@ def generate_report(data, session, contest_slug, progress_callback=None):
 def run_data_collection(contest_slug, progress_callback=None, page_limit=10):
     """Main execution function for data collection."""
     
-    # Check Cache
+    # Check Cache (only skip if report_file actually has data)
+    _, _, report_file, _ = get_paths(contest_slug)
     meta = load_meta(contest_slug)
-    if meta and meta.get("pages_fetched", 0) >= page_limit:
+    if (
+        meta
+        and meta.get("pages_fetched", 0) >= page_limit
+        and os.path.exists(report_file)
+        and os.path.getsize(report_file) > 100
+    ):
         print(f"[SKIP] Already fetched {meta['pages_fetched']} pages. Requested {page_limit}. Using cache.")
         if progress_callback:
             progress_callback(100)

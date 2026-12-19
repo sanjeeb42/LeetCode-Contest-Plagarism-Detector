@@ -2,20 +2,15 @@ import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import ControlPanel from '../components/ControlPanel';
-import ResultsDashboard from '../components/ResultsDashboard';
 import SubmissionsViewer from '../components/SubmissionsViewer';
 import ReferenceManager from '../components/ReferenceManager';
-import { ShieldAlert, Activity, Cpu, ArrowLeft, Loader2, Bot, Download, Trash2, Key, FileSpreadsheet, Users, Layers } from 'lucide-react';
+import { ShieldAlert, Cpu, ArrowLeft, Bot, Trash2, Key, FileSpreadsheet, Users } from 'lucide-react';
 import { motion } from 'framer-motion';
-import clsx from 'clsx';
 
 function ContestDashboard() {
     const { slug } = useParams();
     const navigate = useNavigate();
-    const [threshold, setThreshold] = useState(50);
-    const [clusters, setClusters] = useState([]);
     const [submissionStatus, setSubmissionStatus] = useState(null);
-    const [activeSection, setActiveSection] = useState('submissions');
     const [loading, setLoading] = useState(false);
 
     // UI State
@@ -30,35 +25,13 @@ function ContestDashboard() {
         }
     }, [slug]);
 
-    const fetchReport = useCallback(async () => {
-        setLoading(true);
-        try {
-            const resp = await axios.get(`${import.meta.env.VITE_API_URL !== undefined ? import.meta.env.VITE_API_URL : ''}/api/results?threshold=${threshold}&contest_slug=${slug}`);
-            setClusters(resp.data);
-        } catch (error) {
-            console.error("Failed to fetch results:", error);
-            setClusters([]);
-        } finally {
-            setLoading(false);
-        }
-    }, [threshold, slug]);
-
     const refreshAll = useCallback(() => {
-        fetchStatus();
-        fetchReport();
-    }, [fetchStatus, fetchReport]);
-
-    useEffect(() => {
         fetchStatus();
     }, [fetchStatus]);
 
     useEffect(() => {
-        fetchReport();
-    }, [fetchReport]);
-
-    const handleExport = () => {
-        window.location.href = `${import.meta.env.VITE_API_URL !== undefined ? import.meta.env.VITE_API_URL : ''}/api/export?contest_slug=${slug}&threshold=${threshold}`;
-    };
+        fetchStatus();
+    }, [fetchStatus]);
 
     const handleDelete = async () => {
         const confirmed = window.confirm(`Are you sure you want to completely delete the dashboard for ${slug}? All fetched submissions, scan data, and AI analysis for this contest will be permanently erased from the server. You can re-fetch everything later if needed.`);
@@ -143,36 +116,11 @@ function ContestDashboard() {
                             </Link>
                         </div>
 
-                        {/* Confidence Slider Control */}
-                        <div className="hidden lg:flex items-center gap-3 px-3 py-1.5 bg-black/40 border border-white/10 rounded-xl shrink-0">
-                            <div className="flex items-center gap-2">
-                                <span className="text-[10px] text-gray-400 font-mono uppercase tracking-wider font-bold">Confidence</span>
-                                <span className="px-1.5 py-0.5 bg-amber-500/20 border border-amber-500/40 text-amber-400 text-xs font-mono font-bold rounded">
-                                    {threshold}%
-                                </span>
-                            </div>
-                            <input
-                                type="range"
-                                min="0"
-                                max="100"
-                                value={threshold}
-                                onChange={(e) => setThreshold(e.target.value)}
-                                className="w-28 h-1.5 bg-white/15 rounded-lg appearance-none cursor-pointer accent-amber-500 hover:accent-amber-400 transition-colors"
-                            />
-                        </div>
-
                         {/* Action Buttons */}
                         <div className="flex items-center gap-2 shrink-0">
                             <button
-                                onClick={handleExport}
-                                className="px-4 py-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-bold text-xs rounded-xl shadow-[0_0_20px_rgba(255,161,22,0.3)] inline-flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-all duration-200"
-                            >
-                                <Download className="w-3.5 h-3.5 text-black stroke-[2.5]" />
-                                <span>Export</span>
-                            </button>
-
-                            <button
                                 onClick={handleDelete}
+                                disabled={loading}
                                 className="px-3.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-all duration-200"
                                 title="Delete Contest Data"
                             >
@@ -205,51 +153,15 @@ function ContestDashboard() {
                     <ControlPanel onRefresh={refreshAll} contestSlug={slug} submissionStatus={submissionStatus} />
                 </div>
 
-                {/* Section Switcher: User Submissions vs Plagiarism Clusters */}
-                <div className="flex flex-wrap items-center gap-2 mb-6 p-1.5 bg-slate-900/70 border border-white/10 rounded-2xl w-fit backdrop-blur-md">
-                    <button
-                        onClick={() => setActiveSection('submissions')}
-                        className={clsx(
-                            'px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all',
-                            activeSection === 'submissions'
-                                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
-                                : 'text-slate-400 hover:text-white border border-transparent'
-                        )}
-                    >
-                        <Users className="w-4 h-4" />
-                        <span>User Submissions</span>
-                        <span className="px-1.5 py-0.5 rounded-md bg-black/40 text-[10px] font-mono">
-                            {submissionStatus?.total_users ?? 0}
-                        </span>
-                    </button>
-
-                    <button
-                        onClick={() => setActiveSection('clusters')}
-                        className={clsx(
-                            'px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all',
-                            activeSection === 'clusters'
-                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-[0_0_12px_rgba(245,158,11,0.15)]'
-                                : 'text-slate-400 hover:text-white border border-transparent'
-                        )}
-                    >
-                        <Layers className="w-4 h-4" />
-                        <span>Plagiarism Clusters</span>
-                        <span className="px-1.5 py-0.5 rounded-md bg-black/40 text-[10px] font-mono">
-                            {Object.values(clusters || {}).reduce((acc, list) => acc + (Array.isArray(list) ? list.length : 0), 0)}
-                        </span>
-                    </button>
+                <div className="flex items-center gap-2.5 mb-4">
+                    <Users className="w-5 h-5 text-cyan-400" />
+                    <h3 className="text-lg font-bold text-white">User Submissions</h3>
+                    <span className="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-xs font-mono">
+                        {submissionStatus?.total_users ?? 0}
+                    </span>
                 </div>
 
-                {activeSection === 'submissions' ? (
-                    <SubmissionsViewer contestSlug={slug} submissionStatus={submissionStatus} />
-                ) : loading ? (
-                    <div className="py-32 flex flex-col items-center justify-center text-center">
-                        <Loader2 className="w-10 h-10 text-white animate-spin mb-4" />
-                        <p className="text-gray-400 font-mono text-sm tracking-wide">Retrieving intelligence...</p>
-                    </div>
-                ) : (
-                    <ResultsDashboard clusters={clusters} />
-                )}
+                <SubmissionsViewer contestSlug={slug} submissionStatus={submissionStatus} />
             </main>
 
             {/* Reference Manager Modal */}
