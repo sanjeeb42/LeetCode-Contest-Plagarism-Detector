@@ -3,19 +3,32 @@ import axios from 'axios';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import ControlPanel from '../components/ControlPanel';
 import ResultsDashboard from '../components/ResultsDashboard';
+import SubmissionsViewer from '../components/SubmissionsViewer';
 import ReferenceManager from '../components/ReferenceManager';
-import { ShieldAlert, Activity, Cpu, ArrowLeft, Loader2, Bot, Download, Trash2, Key, FileSpreadsheet } from 'lucide-react';
+import { ShieldAlert, Activity, Cpu, ArrowLeft, Loader2, Bot, Download, Trash2, Key, FileSpreadsheet, Users, Layers } from 'lucide-react';
 import { motion } from 'framer-motion';
+import clsx from 'clsx';
 
 function ContestDashboard() {
     const { slug } = useParams();
     const navigate = useNavigate();
     const [threshold, setThreshold] = useState(50);
     const [clusters, setClusters] = useState([]);
+    const [submissionStatus, setSubmissionStatus] = useState(null);
+    const [activeSection, setActiveSection] = useState('submissions');
     const [loading, setLoading] = useState(false);
 
     // UI State
     const [showReferenceManager, setShowReferenceManager] = useState(false);
+
+    const fetchStatus = useCallback(async () => {
+        try {
+            const resp = await axios.get(`${import.meta.env.VITE_API_URL !== undefined ? import.meta.env.VITE_API_URL : ''}/api/submissions/status?contest_slug=${slug}`);
+            setSubmissionStatus(resp.data);
+        } catch (error) {
+            console.error("Failed to fetch submission status:", error);
+        }
+    }, [slug]);
 
     const fetchReport = useCallback(async () => {
         setLoading(true);
@@ -29,6 +42,15 @@ function ContestDashboard() {
             setLoading(false);
         }
     }, [threshold, slug]);
+
+    const refreshAll = useCallback(() => {
+        fetchStatus();
+        fetchReport();
+    }, [fetchStatus, fetchReport]);
+
+    useEffect(() => {
+        fetchStatus();
+    }, [fetchStatus]);
 
     useEffect(() => {
         fetchReport();
@@ -180,10 +202,47 @@ function ContestDashboard() {
                 </motion.div>
 
                 <div className="mb-8">
-                    <ControlPanel onRefresh={fetchReport} contestSlug={slug} />
+                    <ControlPanel onRefresh={refreshAll} contestSlug={slug} submissionStatus={submissionStatus} />
                 </div>
 
-                {loading ? (
+                {/* Section Switcher: User Submissions vs Plagiarism Clusters */}
+                <div className="flex flex-wrap items-center gap-2 mb-6 p-1.5 bg-slate-900/70 border border-white/10 rounded-2xl w-fit backdrop-blur-md">
+                    <button
+                        onClick={() => setActiveSection('submissions')}
+                        className={clsx(
+                            'px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all',
+                            activeSection === 'submissions'
+                                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
+                                : 'text-slate-400 hover:text-white border border-transparent'
+                        )}
+                    >
+                        <Users className="w-4 h-4" />
+                        <span>User Submissions</span>
+                        <span className="px-1.5 py-0.5 rounded-md bg-black/40 text-[10px] font-mono">
+                            {submissionStatus?.total_users ?? 0}
+                        </span>
+                    </button>
+
+                    <button
+                        onClick={() => setActiveSection('clusters')}
+                        className={clsx(
+                            'px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all',
+                            activeSection === 'clusters'
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-[0_0_12px_rgba(245,158,11,0.15)]'
+                                : 'text-slate-400 hover:text-white border border-transparent'
+                        )}
+                    >
+                        <Layers className="w-4 h-4" />
+                        <span>Plagiarism Clusters</span>
+                        <span className="px-1.5 py-0.5 rounded-md bg-black/40 text-[10px] font-mono">
+                            {Object.values(clusters || {}).reduce((acc, list) => acc + (Array.isArray(list) ? list.length : 0), 0)}
+                        </span>
+                    </button>
+                </div>
+
+                {activeSection === 'submissions' ? (
+                    <SubmissionsViewer contestSlug={slug} submissionStatus={submissionStatus} />
+                ) : loading ? (
                     <div className="py-32 flex flex-col items-center justify-center text-center">
                         <Loader2 className="w-10 h-10 text-white animate-spin mb-4" />
                         <p className="text-gray-400 font-mono text-sm tracking-wide">Retrieving intelligence...</p>

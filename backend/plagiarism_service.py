@@ -212,28 +212,42 @@ def get_submission_code(contest_slug, question_id, username):
     # We need to find the language and extension
     
     q_dir_base = os.path.join(submissions_dir, question_id)
-    if not os.path.exists(q_dir_base):
-        return None
-        
-    # Search all language subdirectories
-    for lang in os.listdir(q_dir_base):
-        lang_dir = os.path.join(q_dir_base, lang)
-        if not os.path.isdir(lang_dir): continue
-        
-        # Check for user file with any allowed extension
-        # Common extensions based on export logic: .java, .cpp, .py, .txt
-        possible_exts = ["java", "cpp", "py", "txt"]
-        
-        safe_username = username.encode('utf-8').hex()
-        for ext in possible_exts:
-            file_path = os.path.join(lang_dir, f"{safe_username}.{ext}")
-            if os.path.exists(file_path):
-                try:
-                    with open(file_path, "r", encoding="utf-8") as f:
-                        return f.read()
-                except Exception as e:
-                    print(f"Error reading file {file_path}: {e}")
-                    return None
+    if os.path.exists(q_dir_base):
+        # Search all language subdirectories
+        for lang in os.listdir(q_dir_base):
+            lang_dir = os.path.join(q_dir_base, lang)
+            if not os.path.isdir(lang_dir): continue
+            
+            # Check for user file with any allowed extension
+            # Common extensions based on export logic: .java, .cpp, .py, .txt
+            possible_exts = ["java", "cpp", "py", "txt"]
+            
+            safe_username = username.encode('utf-8').hex()
+            for ext in possible_exts:
+                file_path = os.path.join(lang_dir, f"{safe_username}.{ext}")
+                if os.path.exists(file_path):
+                    try:
+                        with open(file_path, "r", encoding="utf-8") as f:
+                            return f.read()
+                    except Exception as e:
+                        print(f"Error reading file {file_path}: {e}")
+                        return None
+
+    # Fallback: read directly from submission_matrix.csv (works even before JPlag export)
+    _, report_file, _, _ = get_paths(contest_slug)
+    if os.path.exists(report_file) and question_id.startswith("Q") and question_id[1:].isdigit():
+        q_num = question_id[1:]
+        code_col = f"codeq{q_num}"
+        try:
+            with open(report_file, "r", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    if row.get("user") == username or row.get("slug") == username:
+                        code = row.get(code_col, "")
+                        return code if code else None
+        except Exception as e:
+            print(f"Error reading submission_matrix.csv fallback: {e}")
+
     return None
 
 _ai_cache = None

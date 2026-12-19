@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import { Loader2, Play, Download, CheckCircle, AlertCircle, Scan, ChevronDown, ChevronUp, Bot, ExternalLink } from 'lucide-react';
+import { Loader2, Play, Download, CheckCircle, AlertCircle, Scan, ChevronDown, ChevronUp, Bot, ExternalLink, Database, Clock } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
@@ -103,7 +103,7 @@ const ActionCard = ({ title, description, icon: Icon, onClick, status, progress,
     );
 };
 
-const ControlPanel = ({ onRefresh, contestSlug }) => {
+const ControlPanel = ({ onRefresh, contestSlug, submissionStatus }) => {
     const [taskStatus, setTaskStatus] = useState({
         fetch: { status: 'idle', progress: 0 },
         analyze: { status: 'idle', progress: 0 },
@@ -116,6 +116,28 @@ const ControlPanel = ({ onRefresh, contestSlug }) => {
     const [scanLimit, setScanLimit] = useState(500);
     const [selectedQuestions, setSelectedQuestions] = useState(['Q3', 'Q4']);
     const [showLegacyTools, setShowLegacyTools] = useState(false);
+    const activePollsRef = useRef({});
+
+    // Sync & auto-resume polling if a task is already running on the server
+    useEffect(() => {
+        if (!submissionStatus?.task_status) return;
+        const live = submissionStatus.task_status;
+        ['fetch', 'analyze', 'top500_scan'].forEach((taskName) => {
+            if (live[taskName]?.status === 'running' && !activePollsRef.current[taskName]) {
+                setTaskStatus(prev => ({
+                    ...prev,
+                    [taskName]: { status: 'running', progress: live[taskName].progress || 0 }
+                }));
+                pollStatus(taskName);
+            }
+        });
+    }, [submissionStatus]);
+
+    useEffect(() => {
+        return () => {
+            Object.values(activePollsRef.current).forEach(clearInterval);
+        };
+    }, []);
 
     // Timer tracking elapsed time while AI scan is running
     useEffect(() => {
@@ -138,6 +160,9 @@ const ControlPanel = ({ onRefresh, contestSlug }) => {
     };
 
     const pollStatus = async (taskName) => {
+        if (activePollsRef.current[taskName]) {
+            clearInterval(activePollsRef.current[taskName]);
+        }
         const interval = setInterval(async () => {
             try {
                 const resp = await axios.get(`${import.meta.env.VITE_API_URL !== undefined ? import.meta.env.VITE_API_URL : ''}/api/status?contest_slug=${contestSlug}`);
@@ -152,6 +177,7 @@ const ControlPanel = ({ onRefresh, contestSlug }) => {
 
                 if (status === 'success' || status === 'error') {
                     clearInterval(interval);
+                    delete activePollsRef.current[taskName];
                     if (status === 'success') {
                         if (taskName === 'top500_scan') {
                             setScanElapsed(curr => {
@@ -168,11 +194,22 @@ const ControlPanel = ({ onRefresh, contestSlug }) => {
                 }
             } catch (e) {
                 clearInterval(interval);
+                delete activePollsRef.current[taskName];
                 console.error("Polling error", e);
                 setTaskStatus(prev => ({ ...prev, [taskName]: { status: 'error', progress: 0 } }));
             }
         }, 1000);
+        activePollsRef.current[taskName] = interval;
     };
+
+    const formatLastFetched = (ts) => {
+        if (!ts) return '';
+        const d = new Date(ts * 1000);
+        return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    };
+
+    const isFetched = Boolean(submissionStatus?.fetched);
+    const isFetching = taskStatus.fetch.status === 'running';
 
     const triggerTask = async (task, endpoint, payload = {}) => {
         if (task === 'top500_scan') {
@@ -192,7 +229,129 @@ const ControlPanel = ({ onRefresh, contestSlug }) => {
     };
 
     return (
-        <div className="space-y-6 mb-12">
+        <div className="space-y-6 mb-10">
+            {/* Persistent Submissions Fetch Status Banner */}
+            <div className={clsx(
+                "relative overflow-hidden rounded-2xl border p-5 backdrop-blur-xl transition-all",
+                isFetching
+                    ? "border-blue-500/40 bg-blue-500/10"
+                    : isFetched
+                        ? "border-emerald-500/30 bg-emerald-500/5"
+                        : "border-rose-500/30 bg-rose-500/5"
+            )}>
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="flex items-start sm:items-center gap-3.5">
+                        <div className={clsx(
+                            "p-2.5 rounded-xl shrink-0",
+                            isFetching
+                                ? "bg-blue-500/20 text-blue-400"
+                                : isFetched
+                                    ? "bg-emerald-500/20 text-emerald-400"
+                                    : "bg-rose-500/20 text-rose-400"
+                        )}>
+                            {isFetching ? (
+                                <Loader2 className="w-5 h-5 animate-spin" />
+                            ) : isFetched ? (
+                                <CheckCircle className="w-5 h-5" />
+                            ) : (
+                                <AlertCircle className="w-5 h-5" />
+                            )}
+                        </div>
+                        <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-sm font-bold text-white">
+                                    {isFetching
+                                        ? `Fetching Submissions... ${taskStatus.fetch.progress || 0}%`
+                                        : isFetched
+                                            ? "Submissions Fetched & Ready"
+                                            : "Submissions Not Fetched Yet"}
+                                </h3>
+                                {isFetched && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                        CACHED ({submissionStatus.pages_fetched || 0} PAGES)
+                                    </span>
+                                )}
+                                {!isFetched && !isFetching && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                                        NO DATA
+                                    </span>
+                                )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 mt-1 font-mono">
+                                {isFetched ? (
+                                    <>
+                                        <span className="flex items-center gap-1.5 text-slate-300">
+                                            <Database className="w-3.5 h-3.5 text-emerald-400" />
+                                            {submissionStatus.total_users} users • {submissionStatus.total_submissions} code submissions
+                                        </span>
+                                        {submissionStatus.last_fetched && (
+                                            <span className="flex items-center gap-1.5">
+                                                <Clock className="w-3.5 h-3.5 text-slate-500" />
+                                                Last fetched {formatLastFetched(submissionStatus.last_fetched)}
+                                            </span>
+                                        )}
+                                    </>
+                                ) : (
+                                    <span>
+                                        Fetch contest pages to browse user code submissions and run JPlag similarity analysis.
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="flex items-center gap-1.5 bg-slate-900/80 border border-white/10 rounded-xl px-3 py-1.5">
+                            <span className="text-[10px] text-slate-400 font-mono uppercase">Pages</span>
+                            <input
+                                type="number"
+                                min="1"
+                                max="500"
+                                value={pageLimit}
+                                onChange={(e) => setPageLimit(e.target.value === '' ? '' : parseInt(e.target.value))}
+                                className="w-14 bg-transparent text-white font-mono text-xs outline-none text-center"
+                                title="Pages to fetch (1 page ≈ 25 users)"
+                            />
+                        </div>
+                        <button
+                            onClick={() => triggerTask('fetch', 'fetch', { limit: pageLimit || 10 })}
+                            disabled={isFetching}
+                            className={clsx(
+                                "px-4 py-2 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 whitespace-nowrap active:scale-95",
+                                isFetching
+                                    ? "bg-blue-500/30 text-blue-200 cursor-wait"
+                                    : isFetched
+                                        ? "bg-white/10 hover:bg-white/15 text-white border border-white/10"
+                                        : "bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-500/20"
+                            )}
+                        >
+                            {isFetching ? (
+                                <>
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    <span>Fetching ({taskStatus.fetch.progress || 0}%)</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>{isFetched ? "Fetch More Pages" : "Fetch Submissions"}</span>
+                                </>
+                            )}
+                        </button>
+                    </div>
+                </div>
+
+                {isFetching && (
+                    <div className="absolute bottom-0 left-0 w-full h-1 bg-slate-800">
+                        <motion.div
+                            className="h-full bg-blue-500"
+                            initial={{ width: 0 }}
+                            animate={{ width: `${taskStatus.fetch.progress || 0}%` }}
+                            transition={{ type: "spring", stiffness: 50, damping: 20 }}
+                        />
+                    </div>
+                )}
+            </div>
+
             {/* Primary Action: Autonomous Top Scan for AI */}
             <div className="p-6 md:p-8 rounded-2xl border border-amber-500/30 bg-gradient-to-br from-amber-500/10 via-slate-900/80 to-slate-900/90 shadow-2xl backdrop-blur-xl relative overflow-hidden group">
                 <div className="absolute top-0 right-0 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none group-hover:bg-amber-500/15 transition-all duration-700" />

@@ -199,6 +199,247 @@ def get_status():
         })
     return jsonify(task_status[slug])
 
+
+def _detect_code_lang(code):
+    if not code:
+        return "text"
+    snippet = code[:1000]
+    if "def " in snippet or ("import " in snippet and ":" in snippet):
+        return "python3"
+    if "#include" in snippet or "std::" in snippet or "vector<" in snippet:
+        return "cpp"
+    if "public class" in snippet or ("class Solution" in snippet and "public " in snippet):
+        return "java"
+    if "function " in snippet or "const " in snippet or "let " in snippet:
+        return "javascript"
+    if "impl Solution" in snippet or "pub fn " in snippet:
+        return "rust"
+    return "cpp"
+
+
+@app.route('/api/submissions/status', methods=['GET'])
+def get_submissions_status():
+    slug = request.args.get('contest_slug')
+    if not slug:
+        return jsonify({"error": "Missing contest_slug"}), 400
+
+    import csv
+    output_dir, report_file, _, _ = plagiarism_detector.get_paths(slug)
+    meta = data_collector.load_meta(slug)
+
+    fetched = False
+    total_users = 0
+    total_submissions = 0
+    question_counts = {}
+    last_fetched = meta.get("last_fetched") if meta else None
+    pages_fetched = meta.get("pages_fetched", 0) if meta else 0
+
+    if os.path.exists(report_file):
+        try:
+            with open(report_file, "r", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                fieldnames = reader.fieldnames or []
+                q_cols = [c for c in fieldnames if c.startswith("codeq")]
+                for col in q_cols:
+                    q_label = f"Q{col.replace('codeq', '')}"
+                    question_counts[q_label] = 0
+
+                for row in reader:
+                    total_users += 1
+                    for col in q_cols:
+                        q_label = f"Q{col.replace('codeq', '')}"
+                        if row.get(col, "").strip():
+                            question_counts[q_label] += 1
+                            total_submissions += 1
+
+            fetched = total_users > 0
+            if not last_fetched:
+                last_fetched = os.path.getmtime(report_file)
+        except Exception as e:
+            print(f"Error reading submission status for {slug}: {e}")
+
+    ai_scan_exists = os.path.exists(os.path.join(output_dir, "top500_ai_results.json"))
+    jplag_exists = os.path.exists(os.path.join(output_dir, "jplag_results"))
+
+    live_tasks = task_status.get(slug, {
+        "fetch": {"status": "idle", "message": "", "progress": 0},
+        "analyze": {"status": "idle", "message": "", "progress": 0},
+        "top500_scan": {"status": "idle", "message": "", "progress": 0},
+        "keyword_scan": {"status": "idle", "message": "", "progress": 0}
+    })
+
+    return jsonify({
+        "contest_slug": slug,
+        "fetched": fetched,
+        "pages_fetched": pages_fetched,
+        "last_fetched": last_fetched,
+        "total_users": total_users,
+        "total_submissions": total_submissions,
+        "question_counts": question_counts,
+        "ai_scan_exists": ai_scan_exists,
+        "jplag_exists": jplag_exists,
+        "task_status": live_tasks
+    })
+
+
+@app.route('/api/submissions', methods=['GET'])
+def list_submissions():
+    slug = request.args.get('contest_slug')
+    if not slug:
+        return jsonify({"error": "Missing contest_slug"}), 400
+
+    import csv
+    import math
+
+    page = max(1, int(request.args.get('page', 1)))
+    limit = min(200, max(1, int(request.args.get('limit', 50))))
+    search = (request.args.get('search') or '').strip().lower()
+    question_filter = (request.args.get('question') or 'All').strip()
+
+    _, report_file, _, _ = plagiarism_detector.get_paths(slug)
+    if not os.path.exists(report_file):
+        return jsonify({
+            "contest_slug": slug,
+            "fetched": False,
+            "total_users": 0,
+            "filtered_users": 0,
+            "page": page,
+            "limit": limit,
+            "total_pages": 0,
+            "questions": [],
+            "users": []
+        })
+
+    users = []
+    questions = []
+    try:
+        with open(report_file, "r", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            fieldnames = reader.fieldnames or []
+            q_nums = sorted([
+                col.replace("question", "").replace("_id", "")
+                for col in fieldnames
+                if col.startswith("question") and col.endswith("_id")
+            ], key=lambda x: int(x) if x.isdigit() else 0)
+            questions = [f"Q{n}" for n in q_nums]
+
+            for row in reader:
+                username = row.get("user", "")
+                user_slug = row.get("slug", "") or username
+                raw_rank = row.get("rank", "")
+                try:
+                    rank_val = int(raw_rank)
+                except (ValueError, TypeError):
+                    rank_val = 999999
+
+                submissions = {}
+                for n in q_nums:
+                    q_label = f"Q{n}"
+                    sub_id = (row.get(f"question{n}_id") or "").strip()
+                    code = row.get(f"codeq{n}") or ""
+                    has_code = bool(code.strip())
+                    submissions[q_label] = {
+                        "submission_id": sub_id,
+                        "has_code": has_code,
+                        "language": _detect_code_lang(code) if has_code else None,
+                        "code_length": len(code) if has_code else 0
+                    }
+
+                users.append({
+                    "username": username,
+                    "slug": user_slug,
+                    "rank": rank_val if rank_val != 999999 else raw_rank,
+                    "_rank_sort": rank_val,
+                    "submissions": submissions
+                })
+    except Exception as e:
+        return jsonify({"error": f"Failed to read submissions: {str(e)}"}), 500
+
+    total_users = len(users)
+
+    # Filter
+    filtered = users
+    if search:
+        filtered = [
+            u for u in filtered
+            if search in u["username"].lower()
+            or search in u["slug"].lower()
+            or search == str(u["rank"]).lower()
+        ]
+    if question_filter and question_filter != "All":
+        filtered = [
+            u for u in filtered
+            if u["submissions"].get(question_filter, {}).get("has_code")
+            or u["submissions"].get(question_filter, {}).get("submission_id")
+        ]
+
+    filtered.sort(key=lambda u: u["_rank_sort"])
+    filtered_count = len(filtered)
+    total_pages = math.ceil(filtered_count / limit) if filtered_count > 0 else 0
+    start = (page - 1) * limit
+    end = start + limit
+    page_users = []
+    for u in filtered[start:end]:
+        u_copy = {k: v for k, v in u.items() if k != "_rank_sort"}
+        page_users.append(u_copy)
+
+    return jsonify({
+        "contest_slug": slug,
+        "fetched": total_users > 0,
+        "total_users": total_users,
+        "filtered_users": filtered_count,
+        "page": page,
+        "limit": limit,
+        "total_pages": total_pages,
+        "questions": questions,
+        "users": page_users
+    })
+
+
+@app.route('/api/submissions/code', methods=['GET'])
+def get_user_submission_code_route():
+    slug = request.args.get('contest_slug')
+    username = request.args.get('username')
+    question_id = request.args.get('question_id')
+
+    if not all([slug, username, question_id]):
+        return jsonify({"error": "Missing contest_slug, username, or question_id"}), 400
+
+    import csv
+    _, report_file, _, _ = plagiarism_detector.get_paths(slug)
+    code = None
+    submission_id = ""
+
+    if os.path.exists(report_file) and question_id.startswith("Q") and question_id[1:].isdigit():
+        q_num = question_id[1:]
+        code_col = f"codeq{q_num}"
+        id_col = f"question{q_num}_id"
+        try:
+            with open(report_file, "r", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    if row.get("user") == username or row.get("slug") == username:
+                        code = row.get(code_col, "")
+                        submission_id = (row.get(id_col) or "").strip()
+                        break
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
+    if not code:
+        code = plagiarism_detector.get_submission_code(slug, question_id, username)
+
+    if not code:
+        return jsonify({"error": "Code not found"}), 404
+
+    return jsonify({
+        "contest_slug": slug,
+        "username": username,
+        "question_id": question_id,
+        "submission_id": submission_id,
+        "language": _detect_code_lang(code),
+        "code": code
+    })
+
 @app.route('/api/results', methods=['GET'])
 def get_results():
     slug = request.args.get('contest_slug')
