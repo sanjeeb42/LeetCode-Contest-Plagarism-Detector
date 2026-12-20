@@ -32,7 +32,7 @@ function Home() {
         const fetchContests = async () => {
             try {
                 const resp = await axios.get(`${import.meta.env.VITE_API_URL !== undefined ? import.meta.env.VITE_API_URL : ''}/api/contests`);
-                setContests(resp.data);
+                setContests(Array.isArray(resp.data) ? resp.data : []);
             } catch (error) {
                 console.error("Failed to load contests", error);
             } finally {
@@ -79,7 +79,7 @@ function Home() {
             const resp = await axios.post(`${apiBase}/api/weekly_scan`);
             const slug = resp.data?.contest_slug;
             const contestsResp = await axios.get(`${apiBase}/api/contests`);
-            setContests(contestsResp.data);
+            setContests(Array.isArray(contestsResp.data) ? contestsResp.data : []);
             setWeeklyScanStatus({ type: 'success', text: resp.data?.message || `Weekly scan started for ${slug}` });
             if (slug) {
                 navigate(`/contest/${slug}`);

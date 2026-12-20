@@ -40,6 +40,25 @@ def load_meta(contest_slug):
         except: pass
     return None
 
+def fetch_contest_questions(session, contest_slug):
+    """Fetches contest question metadata from LeetCode's contest info API."""
+    url = f"https://leetcode.com/contest/api/info/{contest_slug}/"
+    for attempt, imp in enumerate(["safari15_5", "safari15_5", "chrome120"]):
+        try:
+            r = requests.get(
+                url,
+                headers={"Accept-Encoding": "gzip, deflate"},
+                cookies=session.cookies if session else None,
+                impersonate=imp,
+                timeout=15,
+            )
+            if r.status_code == 200:
+                return r.json().get("questions", [])
+        except Exception as e:
+            print(f"!! Attempt {attempt + 1} error fetching contest info: {e}")
+        time.sleep(0.5)
+    return []
+
 def fetch_contest_data(session, contest_slug, page_limit=10, progress_callback=None):
     """Fetches key data from LeetCode, iterating through pages."""
     print(f"[*] Fetching live data for {contest_slug} (Limit: {page_limit} pages)...")
@@ -77,9 +96,12 @@ def fetch_contest_data(session, contest_slug, page_limit=10, progress_callback=N
             if resp is not None and resp.status_code == 200:
                 data = resp.json()
                 
-                # On first page, grab questions
+                # On first page, grab questions (fall back to /contest/api/info/ if omitted)
                 if page == 1:
-                    aggregated_data["questions"] = data.get("questions", [])
+                    questions = data.get("questions", [])
+                    if not questions:
+                        questions = fetch_contest_questions(session, contest_slug)
+                    aggregated_data["questions"] = questions
                 
                 aggregated_data["total_rank"].extend(data.get("total_rank", []))
                 aggregated_data["submissions"].extend(data.get("submissions", []))
@@ -193,13 +215,18 @@ def generate_report(data, session, contest_slug, progress_callback=None):
     total_rank = data.get("total_rank", [])
     submissions_list = data.get("submissions", [])
     questions_list = data.get("questions", [])
+    if not questions_list and session is not None:
+        questions_list = fetch_contest_questions(session, contest_slug)
 
     # Identify questions
     sorted_questions = sorted(questions_list, key=lambda x: x['id'])
     q_ids = [str(q['question_id']) for q in sorted_questions]
     num_questions = len(q_ids)
+    has_submissions = bool(submissions_list) or any(
+        isinstance(r.get("submissions"), dict) for r in total_rank
+    )
     print(f"[*] Found {num_questions} questions for this contest.")
-    if num_questions == 0 or not total_rank or not submissions_list:
+    if num_questions == 0 or not total_rank or not has_submissions:
         print("[!] No questions or submissions returned by LeetCode; skipping report write.")
         return False
     
@@ -208,17 +235,23 @@ def generate_report(data, session, contest_slug, progress_callback=None):
     users_data = [] 
     all_submission_ids = []
 
-    for rank_entry, sub_entry in zip(total_rank, submissions_list):
+    for idx, rank_entry in enumerate(total_rank):
+        sub_entry = (
+            rank_entry.get("submissions")
+            if isinstance(rank_entry.get("submissions"), dict)
+            else (submissions_list[idx] if idx < len(submissions_list) else {})
+        ) or {}
         username = rank_entry.get("username")
         slug = rank_entry.get("user_slug") or username
         rank = rank_entry.get("rank")
         
         # Check for CN region
-        is_cn = False
-        for q_val in sub_entry.values():
-            if q_val.get("data_region") == "CN":
-                is_cn = True
-                break
+        is_cn = rank_entry.get("data_region") == "CN"
+        if not is_cn:
+            for q_val in sub_entry.values():
+                if isinstance(q_val, dict) and q_val.get("data_region") == "CN":
+                    is_cn = True
+                    break
         
         if is_cn:
             continue
